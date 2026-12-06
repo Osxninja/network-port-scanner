@@ -1,15 +1,21 @@
 #!/usr/bin/env python3
 """
-NetEnum - Network Scanner & Directory Enumerator
+NetHawk - Network Scanner & Directory Enumerator
 ================================================
 One tool, two features:
-  1. NETWORK SCANNING   (nmap-style TCP port scan + banner grab)
-  2. DIRECTORY ENUMERATION (gobuster-style hidden directory/file brute-force)
+
+  1. NETWORK SCANNING   (Nmap-style TCP port scan + banner grab)
+  2. DIRECTORY ENUMERATION (Gobuster-style hidden directory/file brute-force)
 
 Cross-platform: Mac, Windows, Linux. Python standard library only.
 Works without root/admin privileges (TCP connect scan).
 
+NOTE ON NMAP "API": There is no public Nmap API service. Nmap is a local
+binary. NetHawk replicates Nmap's flags and output format locally instead of
+calling a non-existent web API.
+
 Educational use only. Scan systems you own or have written permission to test.
+Unauthorized scanning is illegal in most places.
 """
 
 import argparse
@@ -24,7 +30,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
-from typing import List, Dict, Optional
+from typing import List, Dict, Optional, Set
 from urllib.parse import urljoin, urlparse
 import urllib.request
 import urllib.error
@@ -51,7 +57,7 @@ CLEAR_LINE   = "\033[K"
 SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
 
 # ---------------------------------------------------------------------------
-# Colorful banner
+# Colorful ASCII banner
 # ---------------------------------------------------------------------------
 BANNER = f"""{C_MAGENTA}{C_BOLD}
   ██████╗ ███████╗██████╗ ██╗     ███████╗ ██████╗ ██████╗ ███╗   ███╗███████╗
@@ -60,21 +66,21 @@ BANNER = f"""{C_MAGENTA}{C_BOLD}
   ██╔═══╝ ██╔══╝  ██╔══██╗██║     ██╔══╝  ██║   ██║██╔═══╝ ██║╚██╔╝██║╚════██║
   ██║     ███████╗██████╗███████╗███████╗╚██████╔╝██║     ██║ ╚═╝ ██║███████║
   ╚═╝     ╚══════╝╚══════╝╚══════╝╚══════╝ ╚═════╝ ╚═╝     ╚═╝╚══════╝
-{C_RESET}{C_CYAN}{C_BOLD}        NETENUM  |  NETWORK SCANNER & DIRECTORY ENUMERATOR{C_RESET}
+{C_RESET}{C_CYAN}{C_BOLD}        NETHAWK  |  NETWORK SCANNER & DIRECTORY ENUMERATOR{C_RESET}
 {C_CYAN}{C_BOLD}        stdlib only  |  Mac · Win · Linux  |  no root required{C_RESET}
 {C_DIM}        Educational use only - scan systems you own or are authorized to test.{C_RESET}
 """
 
 LOADING_FRAMES = [
-    f"{C_CYAN}  [■□□□□□□□□□]  Initializing NetEnum...{C_RESET}",
-    f"{C_CYAN}  [■■□□□□□□□□]  Initializing NetEnum...{C_RESET}",
-    f"{C_CYAN}  [■■■□□□□□□□]  Initializing NetEnum...{C_RESET}",
-    f"{C_CYAN}  [■■■■□□□□□□]  Initializing NetEnum...{C_RESET}",
-    f"{C_CYAN}  [■■■■■□□□□□]  Initializing NetEnum...{C_RESET}",
-    f"{C_GREEN}  [■■■■■■□□□□]  Initializing NetEnum...{C_RESET}",
-    f"{C_GREEN}  [■■■■■■■□□□]  Initializing NetEnum...{C_RESET}",
-    f"{C_GREEN}  [■■■■■■■■□□]  Initializing NetEnum...{C_RESET}",
-    f"{C_GREEN}  [■■■■■■■■■□]  Initializing NetEnum...{C_RESET}",
+    f"{C_CYAN}  [■□□□□□□□□□]  Initializing NetHawk...{C_RESET}",
+    f"{C_CYAN}  [■■□□□□□□□□]  Initializing NetHawk...{C_RESET}",
+    f"{C_CYAN}  [■■■□□□□□□□]  Initializing NetHawk...{C_RESET}",
+    f"{C_CYAN}  [■■■■□□□□□□]  Initializing NetHawk...{C_RESET}",
+    f"{C_CYAN}  [■■■■■□□□□□]  Initializing NetHawk...{C_RESET}",
+    f"{C_GREEN}  [■■■■■■□□□□]  Initializing NetHawk...{C_RESET}",
+    f"{C_GREEN}  [■■■■■■■□□□]  Initializing NetHawk...{C_RESET}",
+    f"{C_GREEN}  [■■■■■■■■□□]  Initializing NetHawk...{C_RESET}",
+    f"{C_GREEN}  [■■■■■■■■■□]  Initializing NetHawk...{C_RESET}",
     f"{C_GREEN}  [■■■■■■■■■■]  Ready!{C_RESET}",
 ]
 
@@ -102,6 +108,19 @@ def _force_utf8_output():
 
 
 # ---------------------------------------------------------------------------
+# Nmap-style timing templates (-T0 to -T5)
+# ---------------------------------------------------------------------------
+TIMING_TEMPLATES = {
+    "T0": {"timeout": 10.0,  "workers": 10,  "name": "Paranoid"},
+    "T1": {"timeout": 5.0,   "workers": 25,  "name": "Sneaky"},
+    "T2": {"timeout": 2.0,   "workers": 50,  "name": "Polite"},
+    "T3": {"timeout": 1.0,   "workers": 100, "name": "Normal"},
+    "T4": {"timeout": 0.5,   "workers": 200, "name": "Aggressive"},
+    "T5": {"timeout": 0.25,  "workers": 300, "name": "Insane"},
+}
+
+
+# ---------------------------------------------------------------------------
 # Common ports (nmap top-1000 subset, most relevant)
 # ---------------------------------------------------------------------------
 COMMON_PORTS = [
@@ -110,6 +129,7 @@ COMMON_PORTS = [
     5900, 6379, 8080, 8443, 27017,
 ]
 
+# Default wordlist for directory enumeration (gobuster-style)
 DEFAULT_WORDLIST = [
     "admin", "administrator", "login", "wp-admin", "wp-login", "dashboard",
     "config", "config.php", "backup", "bak", "old", "test", "dev", "staging",
@@ -127,7 +147,7 @@ RESULT_LOCK = threading.Lock()
 
 
 # ===========================================================================
-# SHARED STATE & DASHBOARD
+# SHARED STATE & DASHBOARD (Nmap-inspired, single line)
 # ===========================================================================
 class ScanState:
     def __init__(self, total: int):
@@ -159,7 +179,7 @@ class ScanState:
 
 
 class LiveDashboard:
-    """nmap-inspired single-line dashboard. Overwrites one line with \\r."""
+    """Nmap-inspired single-line dashboard. Overwrites one line with \\r."""
     def __init__(self, state: ScanState):
         self.state = state
         self._thread = threading.Thread(target=self._run, daemon=True)
@@ -222,7 +242,7 @@ class LiveDashboard:
 
 
 # ===========================================================================
-# FEATURE 1: NETWORK SCANNING (nmap-style)
+# LOADING SCREEN
 # ===========================================================================
 def show_loading_screen():
     sys.stdout.write(HIDE_CURSOR)
@@ -239,12 +259,18 @@ def show_loading_screen():
         sys.stdout.flush()
 
 
-def parse_ports(ports_arg: Optional[str], top: bool, all_ports: bool) -> List[int]:
+# ===========================================================================
+# PORT PARSING & TARGET EXPANSION
+# ===========================================================================
+def parse_ports(ports_arg: Optional[str], top_ports: bool, all_ports: bool,
+                fast: bool) -> List[int]:
     ports = set()
-    if all_ports:
-        ports.update(range(1, 65536))
-    elif top:
+    if fast:
+        ports.update(COMMON_PORTS[:100])
+    elif top_ports:
         ports.update(COMMON_PORTS)
+    elif all_ports:
+        ports.update(range(1, 65536))
     if ports_arg:
         for chunk in ports_arg.split(","):
             chunk = chunk.strip()
@@ -292,6 +318,9 @@ def expand_targets(targets: List[str]) -> List[str]:
     return out
 
 
+# ===========================================================================
+# NETWORK SCANNING (Nmap-style)
+# ===========================================================================
 def grab_banner(sock: socket.socket, timeout: float) -> str:
     try:
         sock.settimeout(timeout)
@@ -313,6 +342,7 @@ def scan_port(ip: str, port: int, timeout: float, grab: bool) -> Dict:
         "state": "closed",
         "banner": "",
         "error": "",
+        "service": "",
     }
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
@@ -322,15 +352,41 @@ def scan_port(ip: str, port: int, timeout: float, grab: bool) -> Dict:
                 result["state"] = "open"
                 if grab:
                     result["banner"] = grab_banner(s, timeout)
+                    result["service"] = detect_service(port, result["banner"])
     except Exception as e:
         result["state"] = "error"
         result["error"] = str(e)
     return result
 
 
+def detect_service(port: int, banner: str) -> str:
+    """Nmap-like service name detection from port + banner."""
+    common = {
+        21: "ftp", 22: "ssh", 23: "telnet", 25: "smtp", 53: "domain",
+        80: "http", 110: "pop3", 111: "rpcbind", 135: "msrpc", 139: "netbios-ssn",
+        143: "imap", 161: "snmp", 443: "https", 445: "microsoft-ds", 465: "smtps",
+        587: "submission", 636: "ldaps", 993: "imaps", 995: "pop3s",
+        1433: "ms-sql-s", 1521: "oracle", 3306: "mysql", 3389: "ms-wbt-server",
+        5432: "postgresql", 5900: "vnc", 6379: "redis", 8080: "http-proxy",
+        8443: "https-alt", 27017: "mongodb",
+    }
+    if port in common:
+        return common[port]
+    if banner:
+        bl = banner.lower()
+        if "ssh" in bl: return "ssh"
+        if "http" in bl: return "http"
+        if "ftp" in bl: return "ftp"
+        if "smtp" in bl: return "smtp"
+        if "mysql" in bl: return "mysql"
+        if "postgres" in bl: return "postgresql"
+        if "redis" in bl: return "redis"
+    return "unknown"
+
+
 def run_network_scan(targets: List[str], ports: List[int], timeout: float,
                      workers: int, grab: bool, verbose: bool,
-                     use_dashboard: bool) -> List[Dict]:
+                     open_only: bool, use_dashboard: bool) -> List[Dict]:
     ips = expand_targets(targets)
     total = len(ips) * len(ports)
     findings: List[Dict] = []
@@ -348,12 +404,16 @@ def run_network_scan(targets: List[str], ports: List[int], timeout: float,
             findings.append(res)
 
         if res["state"] == "open":
-            entry = {"ip": ip, "port": port, "banner": res["banner"], "state": "open"}
+            entry = {
+                "ip": ip, "port": port, "banner": res["banner"],
+                "state": "open", "service": res["service"],
+            }
             state.update(1, entry, f"{ip}:{port}")
             if dashboard is None:
-                with PRINT_LOCK:
-                    tag = res["banner"] if res["banner"] else ""
-                    print(f"{C_GREEN}[open]{C_RESET} {ip}:{port} {tag}".strip())
+                if not open_only or res["state"] == "open":
+                    with PRINT_LOCK:
+                        tag = res["banner"] if res["banner"] else ""
+                        print(f"{C_GREEN}[open]{C_RESET} {ip}:{port} {tag}".strip())
         else:
             state.update(1, None, f"{ip}:{port}")
             if dashboard is None and verbose:
@@ -380,14 +440,39 @@ def run_network_scan(targets: List[str], ports: List[int], timeout: float,
     return findings
 
 
-def print_network_results(findings: List[Dict]):
+def print_nmap_network_header(targets: List[str], ports: List[int],
+                              timeout: float, workers: int,
+                              timing_name: str, grab: bool):
+    print(BANNER)
+    print()
+    print(C_CYAN + C_BOLD + "╭──────────────────────────────────────────────────────────────╮" + C_RESET)
+    print(C_CYAN + C_BOLD + "│" + " NETHAWK NETWORK SCAN INITIALIZED ".center(58) + "│" + C_RESET)
+    print(C_CYAN + C_BOLD + "╰──────────────────────────────────────────────────────────────╯" + C_RESET)
+    print()
+    print(f"{C_WHITE}{C_BOLD}Targets    :{C_RESET} {', '.join(targets)}")
+    print(f"{C_WHITE}{C_BOLD}Ports      :{C_RESET} {ports[0]}-{ports[-1]} ({len(ports)} ports)")
+    print(f"{C_WHITE}{C_BOLD}Timeout    :{C_RESET} {timeout}s")
+    print(f"{C_WHITE}{C_BOLD}Workers    :{C_RESET} {workers}  ({timing_name})")
+    print(f"{C_WHITE}{C_BOLD}Banner grab:{C_RESET} {'on' if grab else 'off'}")
+    print(f"{C_WHITE}{C_BOLD}Started    :{C_RESET} {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+    print()
+    print(C_DIM + "──────────────────────────────────────────────────────────────" + C_RESET)
+    print()
+
+
+def print_nmap_network_results(findings: List[Dict], open_only: bool):
     opens = [f for f in findings if f["state"] == "open"]
     total = len(findings)
     hosts = len(set(f["ip"] for f in findings))
 
+    if open_only:
+        opens = [f for f in findings if f["state"] == "open"]
+        findings = opens
+        total = len(opens)
+
     print()
     print(C_CYAN + C_BOLD + "╭──────────────────────────────────────────────────────────────╮" + C_RESET)
-    print(C_CYAN + C_BOLD + "│" + " NETWORK SCAN RESULTS ".center(60) + "│" + C_RESET)
+    print(C_CYAN + C_BOLD + "│" + " NETHAWK SCAN REPORT ".center(60) + "│" + C_RESET)
     print(C_CYAN + C_BOLD + "╰──────────────────────────────────────────────────────────────╯" + C_RESET)
     print()
     print(f"{C_WHITE}{C_BOLD}Hosts scanned :{C_RESET} {hosts}")
@@ -396,29 +481,31 @@ def print_network_results(findings: List[Dict]):
     print()
 
     if opens:
-        print(C_MAGENTA + C_BOLD + " OPEN PORTS " + C_RESET)
-        print(C_DIM + "──────────────────────────────────────────────────────────────" + C_RESET)
-        print(f"{C_CYAN}{'HOST':<16} {'PORT':<6} {'STATE':<7} BANNER{C_RESET}")
+        print(C_MAGENTA + C_BOLD + " PORT     STATE SERVICE    VERSION/BANNER" + C_RESET)
         print(C_DIM + "──────────────────────────────────────────────────────────────" + C_RESET)
         for o in opens:
-            banner = o["banner"][:42] if o["banner"] else "unknown"
+            banner = o["banner"][:38] if o["banner"] else "unknown"
             print(
-                f"{C_GREEN}{o['ip']:<16}{C_RESET} "
                 f"{C_GREEN}{o['port']:<6}{C_RESET} "
-                f"{C_GREEN}open{C_RESET:<7} {banner}"
+                f"{C_GREEN}open{C_RESET}    "
+                f"{C_GREEN}{o['service']:<10}{C_RESET} "
+                f"{banner}"
             )
         print(C_DIM + "──────────────────────────────────────────────────────────────" + C_RESET)
     else:
         print(f" {C_YELLOW}No open ports found.{C_RESET}")
     print()
+    print(C_DIM + "Scan finished. " + C_RESET + C_WHITE +
+          "Only scan systems you own or are authorized to test." + C_RESET)
+    print()
 
 
 # ===========================================================================
-# FEATURE 2: DIRECTORY ENUMERATION (gobuster-style)
+# DIRECTORY ENUMERATION (Gobuster-style)
 # ===========================================================================
 def load_wordlist(path: str) -> List[str]:
-    if not os.path.isfile(path):
-        print(f"{C_YELLOW}[!] Wordlist not found: {path}. Using built-in list.{C_RESET}")
+    if not path or not os.path.isfile(path):
+        print(f"{C_YELLOW}[!] Wordlist not found or not specified. Using built-in list.{C_RESET}")
         return list(DEFAULT_WORDLIST)
     words = []
     with open(path, "r", encoding="utf-8", errors="replace") as fh:
@@ -445,22 +532,20 @@ def build_targets(base_url: str, words: List[str], extensions: Optional[str],
 
     level_words = list(words)
     for depth in range(max_depth + 1):
-        next_level = []
         for w in level_words:
             path = w if w.startswith("/") else "/" + w
             targets.append(base_url + path)
             for ext in ext_list:
                 targets.append(base_url + path + ext)
         if recursive and depth < max_depth:
-            # For recursion, discovered dirs would be fed back; here we simply
-            # extend word combinations one level deeper using the same list.
-            next_level = [w.rstrip("/") + "/" + w2 for w in level_words for w2 in words[:20]]
+            next_level = [w.rstrip("/") + "/" + w2
+                          for w in level_words for w2 in words[:30]]
             level_words = next_level
     return targets
 
 
-def check_directory(url: str, timeout: float, match_codes: set,
-                    filter_codes: set, user_agent: str) -> Optional[Dict]:
+def check_directory(url: str, timeout: float, match_codes: Set[int],
+                    filter_codes: Set[int], user_agent: str) -> Optional[Dict]:
     req = urllib.request.Request(url, headers={"User-Agent": user_agent})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -483,8 +568,8 @@ def check_directory(url: str, timeout: float, match_codes: set,
 
 
 def run_directory_scan(url: str, wordlist_path: str, extensions: Optional[str],
-                       threads: int, timeout: float, match_codes: set,
-                       filter_codes: set, user_agent: str,
+                       threads: int, timeout: float, match_codes: Set[int],
+                       filter_codes: Set[int], user_agent: str,
                        recursive: bool, max_depth: int,
                        use_dashboard: bool) -> List[Dict]:
     words = load_wordlist(wordlist_path)
@@ -527,19 +612,17 @@ def run_directory_scan(url: str, wordlist_path: str, extensions: Optional[str],
     return findings
 
 
-def print_directory_results(findings: List[Dict]):
+def print_gobuster_results(findings: List[Dict]):
     print()
     print(C_CYAN + C_BOLD + "╭──────────────────────────────────────────────────────────────╮" + C_RESET)
-    print(C_CYAN + C_BOLD + "│" + " DIRECTORY ENUMERATION RESULTS ".center(54) + "│" + C_RESET)
+    print(C_CYAN + C_BOLD + "│" + " NETHAWK DIRECTORY RESULTS ".center(58) + "│" + C_RESET)
     print(C_CYAN + C_BOLD + "╰──────────────────────────────────────────────────────────────╯" + C_RESET)
     print()
     print(f"{C_WHITE}{C_BOLD}Total found :{C_RESET} {C_GREEN}{len(findings)}{C_RESET}")
     print()
 
     if findings:
-        print(C_MAGENTA + C_BOLD + " DISCOVERED PATHS " + C_RESET)
-        print(C_DIM + "──────────────────────────────────────────────────────────────" + C_RESET)
-        print(f"{C_CYAN}{'STATUS':<8} {'SIZE':<8} URL{C_RESET}")
+        print(C_MAGENTA + C_BOLD + " STATUS   SIZE   URL" + C_RESET)
         print(C_DIM + "──────────────────────────────────────────────────────────────" + C_RESET)
         for f in findings:
             code_color = C_GREEN if f["status"] in (200, 301, 302) else C_YELLOW
@@ -555,7 +638,7 @@ def print_directory_results(findings: List[Dict]):
 
 
 # ===========================================================================
-# EXPORT
+# EXPORT (Nmap-style formats: -oN, -oJ, -oX)
 # ===========================================================================
 def export_results(findings: List[Dict], fmt: Optional[str], path: Optional[str]):
     if not path or not fmt:
@@ -579,48 +662,66 @@ def export_results(findings: List[Dict], fmt: Optional[str], path: Optional[str]
 
 
 # ===========================================================================
-# CLI
+# CLI (Nmap + Gobuster flags)
 # ===========================================================================
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        prog="netenum",
+        prog="nethawk",
         description=(
-            "NetEnum - Network Scanner & Directory Enumerator\n"
-            "One tool, two features: network port scanning (nmap-style) and\n"
-            "directory enumeration (gobuster-style). Cross-platform, stdlib only."
+            "NetHawk - Network Scanner & Directory Enumerator\n"
+            "Nmap-style network scanning + Gobuster-style directory enumeration.\n"
+            "One tool, two features. Cross-platform, stdlib only, no root required."
         ),
         epilog=(
-            "NETWORK MODE:\n"
-            "  python netenum.py net 192.168.1.10 --ports 20-100 --timeout 2 --dashboard\n"
-            "  python netenum.py net 10.0.0.0/24 --top --workers 200 -oJ results.json\n"
-            "  python netenum.py net scanme.nmap.org -p 22,80,443,3389 --no-banner\n\n"
-            "DIRECTORY MODE:\n"
-            "  python netenum.py dir http://example.com -w wordlist.txt -t 50\n"
-            "  python netenum.py dir http://example.com -w common.txt -x php,html,txt -mc 200,301,302,403\n"
-            "  python netenum.py dir http://example.com -w dirs.txt --recursive --depth 2 -o found.txt\n"
+            "NETWORK MODE (nmap-style):\n"
+            "  python nethawk.py net 192.168.1.10 -p 20-100 -T4 --dashboard\n"
+            "  python nethawk.py net 10.0.0.0/24 --top-ports -oN results.txt\n"
+            "  python nethawk.py net scanme.nmap.org -p 22,80,443,3389 --no-banner\n"
+            "  python nethawk.py net @targets.txt -p- -oJ results.json\n\n"
+            "DIRECTORY MODE (gobuster-style):\n"
+            "  python nethawk.py dir -u http://example.com -w wordlist.txt -t 50\n"
+            "  python nethawk.py dir -u http://example.com -w common.txt -x php,html,txt -mc 200,301,302,403\n"
+            "  python nethawk.py dir -u http://example.com -w dirs.txt --recursive --depth 2 -o found.txt\n"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
 
     sub = p.add_subparsers(dest="mode", help="Scan mode")
 
-    # ---- NETWORK MODE ----
+    # ---- NETWORK MODE (nmap flags) ----
     net_p = sub.add_parser("net", help="Network port scanning (nmap-style)")
     net_p.add_argument("targets", nargs="+", help="Target IP, hostname, CIDR, or @file")
     net_p.add_argument("-p", "--ports", default=None,
                        help="Ports: '22,80,443' or '1-1024' or '20-25,80'")
-    net_p.add_argument("--top", action="store_true",
+    net_p.add_argument("--top-ports", action="store_true",
                        help="Scan common ports (default when -p omitted)")
     net_p.add_argument("-p-", "--all-ports", action="store_true",
                        help="Scan all 65535 ports")
+    net_p.add_argument("-F", "--fast", action="store_true",
+                       help="Fast scan - top 100 ports only")
     net_p.add_argument("-sT", action="store_true", default=True,
                        help="TCP connect scan (default, no root required)")
-    net_p.add_argument("--timeout", type=float, default=1.5,
-                       help="Socket timeout in seconds (default: 1.5)")
-    net_p.add_argument("--workers", type=int, default=100,
-                       help="Max concurrent threads (default: 100)")
+    net_p.add_argument("-sS", action="store_true",
+                       help="SYN stealth scan (needs root; falls back to -sT)")
+    net_p.add_argument("-Pn", action="store_true",
+                       help="Skip host discovery (treat all hosts as up)")
+    net_p.add_argument("-sV", action="store_true",
+                       help="Service/version detection (banner grab)")
+    net_p.add_argument("-O", action="store_true",
+                       help="OS detection (not available without raw sockets)")
+    net_p.add_argument("-A", action="store_true",
+                       help="Aggressive scan (enables -sV and script scan)")
+    net_p.add_argument("-T", "--timing", default="T3",
+                       choices=["T0", "T1", "T2", "T3", "T4", "T5"],
+                       help="Timing template (default: T3)")
+    net_p.add_argument("--timeout", type=float, default=None,
+                       help="Socket timeout in seconds (overrides -T)")
+    net_p.add_argument("--workers", type=int, default=None,
+                       help="Max concurrent threads (overrides -T)")
     net_p.add_argument("--no-banner", action="store_true",
                        help="Skip banner grabbing")
+    net_p.add_argument("--open", action="store_true",
+                       help="Show only open ports")
     net_p.add_argument("-v", "--verbose", action="store_true",
                        help="Show closed ports too (noisy)")
     net_p.add_argument("--dashboard", action="store_true",
@@ -632,7 +733,7 @@ def build_parser() -> argparse.ArgumentParser:
     net_p.add_argument("-oX", dest="output_xml", default=None,
                        help="XML output file (written as JSON)")
 
-    # ---- DIRECTORY MODE ----
+    # ---- DIRECTORY MODE (gobuster flags) ----
     dir_p = sub.add_parser("dir", help="Directory enumeration (gobuster-style)")
     dir_p.add_argument("-u", "--url", required=True, help="Target URL")
     dir_p.add_argument("-w", "--wordlist", default=None,
@@ -647,7 +748,7 @@ def build_parser() -> argparse.ArgumentParser:
                        help="Match status codes (default: 200,204,301,302,307,401,403)")
     dir_p.add_argument("-fc", "--filter-codes", default=None,
                        help="Filter status codes (e.g. 404)")
-    dir_p.add_argument("--user-agent", default="NetEnum/1.0",
+    dir_p.add_argument("--user-agent", default="NetHawk/1.0",
                        help="Custom User-Agent header")
     dir_p.add_argument("-r", "--recursive", action="store_true",
                        help="Recursive directory enumeration")
@@ -689,29 +790,48 @@ def main(argv=None) -> int:
         print(BANNER)
         print()
         print(f"{C_YELLOW}[!] You must choose a mode: 'net' or 'dir'{C_RESET}")
-        print(f"{C_DIM}   python netenum.py net <target> [options]{C_RESET}")
-        print(f"{C_DIM}   python netenum.py dir -u <url> [options]{C_RESET}")
+        print(f"{C_DIM}   python nethawk.py net <target> [options]{C_RESET}")
+        print(f"{C_DIM}   python nethawk.py dir -u <url> [options]{C_RESET}")
         parser.print_help()
         return 1
 
     print(BANNER)
 
     if args.mode == "net":
+        # Handle -A aggressive: implies -sV
+        grab = not args.no_banner
+        if args.A:
+            grab = True
+
+        # Handle -S SYN flag: note it needs root, falls back to -sT
+        if args.sS:
+            print(f"{C_YELLOW}[!] -sS (SYN stealth) requires root/raw sockets. Using -sT instead.{C_RESET}")
+
+        # Handle -O OS detection: not available without raw sockets
+        if args.O:
+            print(f"{C_YELLOW}[!] -O (OS detection) requires raw sockets. Not available without root.{C_RESET}")
+
+        # Apply timing template if timeout/workers not explicitly overridden
+        timing = TIMING_TEMPLATES[args.timing]
+        timeout = args.timeout if args.timeout is not None else timing["timeout"]
+        workers = args.workers if args.workers is not None else timing["workers"]
+
         targets = collect_targets(args.targets)
         if not targets:
             print(f"{C_RED}[!] No valid targets provided.{C_RESET}", file=sys.stderr)
             return 1
 
         try:
-            ports = parse_ports(args.ports, args.top, args.all_ports)
+            ports = parse_ports(args.ports, args.top_ports, args.all_ports,
+                                args.fast)
         except ValueError as e:
             print(f"{C_RED}[!] Invalid port specification: {e}{C_RESET}", file=sys.stderr)
             return 1
 
         print(f"{C_CYAN}[*] Targets    :{C_RESET} {', '.join(targets)}")
         print(f"{C_CYAN}[*] Ports      :{C_RESET} {ports[0]}-{ports[-1]} ({len(ports)} ports)")
-        print(f"{C_CYAN}[*] Timeout    :{C_RESET} {args.timeout}s")
-        print(f"{C_CYAN}[*] Workers    :{C_RESET} {args.workers}")
+        print(f"{C_CYAN}[*] Timeout    :{C_RESET} {timeout}s")
+        print(f"{C_CYAN}[*] Workers    :{C_RESET} {workers}  ({timing['name']})")
         print(f"{C_CYAN}[*] Banner grab:{C_RESET} {'off' if args.no_banner else 'on'}")
         print(f"{C_CYAN}[*] Started    :{C_RESET} {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
         if args.dashboard:
@@ -719,11 +839,11 @@ def main(argv=None) -> int:
         print(C_DIM + "──────────────────────────────────────────────────────────────" + C_RESET)
 
         findings = run_network_scan(
-            targets, ports, args.timeout, args.workers,
-            grab=not args.no_banner, verbose=args.verbose,
-            use_dashboard=args.dashboard,
+            targets, ports, timeout, workers,
+            grab=grab, verbose=args.verbose,
+            open_only=args.open, use_dashboard=args.dashboard,
         )
-        print_network_results(findings)
+        print_nmap_network_results(findings, open_only=args.open)
 
         out_fmt = None
         out_path = None
@@ -758,9 +878,8 @@ def main(argv=None) -> int:
             args.timeout, match_codes, filter_codes, args.user_agent,
             args.recursive, args.depth, use_dashboard=args.dashboard,
         )
-        print_directory_results(findings)
+        print_gobuster_results(findings)
 
-        # Determine format from extension
         out_fmt = None
         if args.output:
             ext = os.path.splitext(args.output)[1].lower()

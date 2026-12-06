@@ -1,4 +1,4 @@
-# NetEnum - Network Scanner & Directory Enumerator
+# NetHawk - Network Scanner & Directory Enumerator
 
 **Category**: Basic Cybersecurity Projects  
 **Difficulty**: ⭐ Basic  
@@ -10,17 +10,17 @@
 
 ## Answer - what this is, in one sentence
 
-NetEnum is a single Python file that combines **nmap-style network port scanning** and **gobuster-style directory enumeration** in one tool, with a colorful banner, loading screen, and live single-line dashboard — no root/admin required, no third-party packages.
+NetHawk is a single Python file that combines **Nmap-style network port scanning** and **Gobuster-style directory enumeration** in one tool, with Nmap flags, Nmap-style output, a colorful banner, loading screen, and live single-line dashboard — no root/admin required, no third-party packages.
 
 ---
 
 ## What it does (two features, one tool)
 
 **Feature 1 — Network Scanning (`net` mode)**  
-TCP connect port scanning against any IP, hostname, or CIDR range. Grabs service banners from open ports. Works like `nmap -sT` without needing root privileges.
+TCP connect port scanning against any IP, hostname, or CIDR range — like `nmap -sT`. Grabs service banners and detects service names from open ports. Supports Nmap timing templates (-T0 to -T5), fast scan (-F), all ports (-p-), target files (-iL style with @file), and Nmap output formats (-oN, -oJ, -oX).
 
 **Feature 2 — Directory Enumeration (`dir` mode)**  
-Wordlist-based brute-forcing of hidden directories and files on a web server. Works like `gobuster dir`, testing paths from a wordlist and reporting interesting HTTP status codes (200, 301, 302, 403, etc.).
+Wordlist-based brute-forcing of hidden directories and files on a web server — like `gobuster dir`. Tests paths from a wordlist against a target URL and reports interesting HTTP status codes. Supports Gobuster flags: -u, -w, -x, -t, -mc, -fc, --user-agent, -r recursive, --depth, -o output.
 
 ---
 
@@ -37,12 +37,18 @@ Wordlist-based brute-forcing of hidden directories and files on a web server. Wo
 - Bursty traffic that's easily detected by IDS
 - Port status only, no banners
 
-**NetEnum solves these:**
+**NetHawk solves these:**
 - Works without root (TCP connect scan) on Mac, Windows, Linux
 - Single tool with both network + directory features
 - Simple, clean design — not over-engineered
 - Standard library only — zero installation
-- Colorful nmap-inspired output with live dashboard
+- Colorful Nmap/Gobuster-inspired output with live dashboard
+
+---
+
+## NOTE ON NMAP "API"
+
+There is **no public Nmap API**. Nmap is a local binary, not a web service you can query. NetHawk replicates Nmap's flags and output format locally instead of calling a non-existent web API. If you need real Nmap, install Nmap itself; NetHawk is a lightweight, cross-platform alternative that runs anywhere Python does.
 
 ---
 
@@ -51,8 +57,7 @@ Wordlist-based brute-forcing of hidden directories and files on a web server. Wo
 ```
 002-Basic-Network-Port-Scanner-Banner-Grabbing/
 ├── README.md               # this file
-├── netenum.py              # the main tool (stdlib only)
-├── port_scanner.py         # original port scanner (kept for reference)
+├── nethawk.py              # the main tool (stdlib only)
 ├── requirements.txt        # no third-party deps needed
 ├── .gitignore
 ├── LAB_TARGETS.example.txt # example targets file
@@ -82,33 +87,49 @@ No `pip install` needed. Run directly with `python` or `python3`.
 
 ## Usage
 
-### Network scanning mode (`net`)
+### Network scanning mode (`net`) — Nmap-style flags
 
 ```bash
 # Basic scan
-python netenum.py net 192.168.1.10
+python nethawk.py net 192.168.1.10
 
 # Specific ports
-python netenum.py net 127.0.0.1 -p 22,80,443,3389
+python nethawk.py net 127.0.0.1 -p 22,80,443,3389
 
 # Port range
-python netenum.py net 10.0.0.1 -p 1-1024 --timeout 2 --workers 200
+python nethawk.py net 10.0.0.1 -p 1-1024 --timeout 2 --workers 200
 
-# All 65535 ports
-python netenum.py net 192.168.1.5 -p-
+# All 65535 ports (like nmap -p-)
+python nethawk.py net 192.168.1.5 -p-
 
-# Common ports only
-python netenum.py net 192.168.1.0/24 --top
+# Common ports only (like nmap default)
+python nethawk.py net 192.168.1.0/24 --top-ports
 
-# From a target file (@file)
-python netenum.py net @targets.txt -p 80,443
+# Fast scan - top 100 ports (like nmap -F)
+python nethawk.py net 192.168.1.10 -F
+
+# From a target file (@file, like nmap -iL)
+python nethawk.py net @targets.txt -p 80,443
+
+# Aggressive timing (like nmap -T4)
+python nethawk.py net 127.0.0.1 --ports 20-100 -T4
+
+# Service/version detection (like nmap -sV)
+python nethawk.py net 192.168.1.10 --ports 80,443 -sV
+
+# Skip host discovery (like nmap -Pn)
+python nethawk.py net 192.168.1.10 -Pn
+
+# Show only open ports (like nmap --open)
+python nethawk.py net 127.0.0.1 --open
 
 # With live dashboard
-python netenum.py net 127.0.0.1 --ports 20-100 --dashboard
+python nethawk.py net 127.0.0.1 --ports 20-100 --dashboard
 
-# Export results
-python netenum.py net 192.168.1.10 --top -oJ results.json
-python netenum.py net 192.168.1.10 --top -oN results.txt
+# Export results (nmap-style formats)
+python nethawk.py net 192.168.1.10 --top-ports -oN results.txt
+python nethawk.py net 192.168.1.10 --top-ports -oJ results.json
+python nethawk.py net 192.168.1.10 --top-ports -oX results.xml
 ```
 
 **Network flags:**
@@ -117,12 +138,20 @@ python netenum.py net 192.168.1.10 --top -oN results.txt
 |------|--------------|---------|
 | `targets` | IP, hostname, CIDR, or `@file.txt` | required |
 | `-p` / `--ports` | `22,80,443` or `1-1024` | common ports |
-| `--top` | Scan common-port list | off |
+| `--top-ports` | Scan common-port list | off |
 | `-p-` / `--all-ports` | Scan all 65535 ports | off |
+| `-F` / `--fast` | Fast scan (top 100 ports) | off |
 | `-sT` | TCP connect scan | on |
-| `--timeout` | Socket timeout (seconds) | `1.5` |
-| `--workers` | Concurrent threads | `100` |
+| `-sS` | SYN stealth (needs root; falls back to -sT) | off |
+| `-Pn` | Skip host discovery | off |
+| `-sV` | Service/version detection | off |
+| `-O` | OS detection (not available without root) | off |
+| `-A` | Aggressive (enables -sV) | off |
+| `-T` / `--timing` | T0-T5 timing template | `T3` |
+| `--timeout` | Socket timeout (seconds) | from -T template |
+| `--workers` | Concurrent threads | from -T template |
 | `--no-banner` | Skip banner grabbing | off |
+| `--open` | Show only open ports | off |
 | `-v` / `--verbose` | Show closed ports too | off |
 | `--dashboard` | Live single-line dashboard | off |
 | `-oN` | Normal output file | none |
@@ -131,29 +160,35 @@ python netenum.py net 192.168.1.10 --top -oN results.txt
 
 ---
 
-### Directory enumeration mode (`dir`)
+### Directory enumeration mode (`dir`) — Gobuster-style flags
 
 ```bash
 # Basic directory scan
-python netenum.py dir -u http://example.com -w wordlist.txt
+python nethawk.py dir -u http://example.com -w wordlist.txt
 
 # With file extensions
-python netenum.py dir -u http://example.com -w common.txt -x php,html,txt
+python nethawk.py dir -u http://example.com -w common.txt -x php,html,txt
 
 # Match specific status codes
-python netenum.py dir -u http://example.com -w dirs.txt -mc 200,301,302,403
+python nethawk.py dir -u http://example.com -w dirs.txt -mc 200,301,302,403
 
 # Filter out 404s
-python netenum.py dir -u http://example.com -w dirs.txt -fc 404
+python nethawk.py dir -u http://example.com -w dirs.txt -fc 404
 
 # With more threads
-python netenum.py dir -u http://example.com -w wordlist.txt -t 100
+python nethawk.py dir -u http://example.com -w wordlist.txt -t 100
+
+# Custom User-Agent
+python nethawk.py dir -u http://example.com -w wordlist.txt --user-agent "Mozilla/5.0"
+
+# Recursive enumeration
+python nethawk.py dir -u http://example.com -w wordlist.txt -r --depth 2
 
 # With live dashboard
-python netenum.py dir -u http://example.com -w wordlist.txt --dashboard
+python nethawk.py dir -u http://example.com -w wordlist.txt --dashboard
 
 # Export results
-python netenum.py dir -u http://example.com -w wordlist.txt -o found.json
+python nethawk.py dir -u http://example.com -w wordlist.txt -o found.json
 ```
 
 **Directory flags:**
@@ -167,7 +202,7 @@ python netenum.py dir -u http://example.com -w wordlist.txt -o found.json
 | `--timeout` | Request timeout (seconds) | `5.0` |
 | `-mc` / `--match-codes` | Status codes to show | `200,204,301,302,307,401,403` |
 | `-fc` / `--filter-codes` | Status codes to hide | none |
-| `--user-agent` | Custom User-Agent | `NetEnum/1.0` |
+| `--user-agent` | Custom User-Agent | `NetHawk/1.0` |
 | `-r` / `--recursive` | Recursive enumeration | off |
 | `--depth` | Max recursion depth | `1` |
 | `--dashboard` | Live single-line dashboard | off |
@@ -182,7 +217,7 @@ python netenum.py dir -u http://example.com -w wordlist.txt -o found.json
 ```
   ██████╗ ███████╗██████╗ ██╗     ███████╗ ...
   ╚═╝     ╚══════╝╚══════╝╚══════╝╚══════╝ ...
-        NETENUM  |  NETWORK SCANNER & DIRECTORY ENUMERATOR
+        NETHAWK  |  NETWORK SCANNER & DIRECTORY ENUMERATOR
         stdlib only  |  Mac · Win · Linux  |  no root required
 
   [■■■■■■■■■■]  Ready!
@@ -194,22 +229,37 @@ python netenum.py dir -u http://example.com -w wordlist.txt -o found.json
 ⠋ SCANNING  ████████████████░░░░░░░░  45.0%  45/100  12 hits  | 2.1 conn/s  | ETA  2.0s  | 192.168.1.10:445
 ```
 
-**Final results table:**
+**Network scan results (Nmap-style):**
 
 ```
 ╭──────────────────────────────────────────────────────────────╮
-│                    NETWORK SCAN RESULTS                      │
+│                    NETHAWK SCAN REPORT                     │
 ╰──────────────────────────────────────────────────────────────╯
 
 Hosts scanned : 1
 Open ports    : 1
 Closed/filtered: 2
 
- OPEN PORTS
+ PORT     STATE SERVICE    VERSION/BANNER
 ──────────────────────────────────────────────────────────────
-HOST             PORT   STATE   BANNER
+445      open    microsoft-ds unknown
 ──────────────────────────────────────────────────────────────
-127.0.0.1        445    open    unknown
+```
+
+**Directory enumeration results (Gobuster-style):**
+
+```
+╭──────────────────────────────────────────────────────────────╮
+│                 NETHAWK DIRECTORY RESULTS                    │
+╰──────────────────────────────────────────────────────────────╯
+
+Total found : 3
+
+ STATUS   SIZE   URL
+──────────────────────────────────────────────────────────────
+200      1234   http://example.com/admin
+301      567    http://example.com/login
+403      89     http://example.com/.git
 ──────────────────────────────────────────────────────────────
 ```
 
@@ -238,11 +288,12 @@ HOST             PORT   STATE   BANNER
 
 ## Limitations (be honest)
 
-- **TCP connect only.** No SYN stealth scan, no UDP, no OS fingerprinting.
-- **No raw sockets.** Cannot do half-open scans without root. This is by design — works everywhere without privileges.
+- **TCP connect only.** No SYN stealth scan, no UDP, no OS fingerprinting without root.
+- **No raw sockets.** Cannot do half-open scans without privileges. By design — works everywhere without root.
+- **No real Nmap API.** There is no public Nmap API service; output is formatted locally to look like Nmap.
 - **Banners lie.** Admins can change or disable banners.
 - **Directory enumeration** depends entirely on wordlist quality.
-- **Recursive mode** is basic — discovered dirs are combined with word prefixes, not true crawling.
+- **Recursive mode** is basic — discovered dirs are combined with word prefixes.
 
 ---
 
@@ -258,7 +309,7 @@ This tool is for learning network reconnaissance and building defensive habits �
 
 ## References
 
-- Nmap Network Scanning (nmap.org) — TCP connect/SYN scan techniques
+- Nmap Network Scanning (nmap.org) — TCP connect/SYN scan techniques, timing templates, output formats
 - Gobuster directory brute-forcing (gobuster.org) — wordlist-based enumeration
 - IANA Service Name and Transport Protocol Port Number Registry — common ports
 
@@ -266,4 +317,4 @@ This tool is for learning network reconnaissance and building defensive habits �
 
 ## Bottom line
 
-One tool, two features, one simple design. NetEnum gives you nmap-style network scanning and gobuster-style directory enumeration in a single Python file that runs on Mac, Windows, and Linux without root and without installing anything. Use it on your own lab machines, learn what's exposed, and close what shouldn't be there.
+One tool, two features, one simple design. NetHawk gives you Nmap-style network scanning and Gobuster-style directory enumeration in a single Python file that runs on Mac, Windows, and Linux without root and without installing anything. Use it on your own lab machines, learn what's exposed, and close what shouldn't be there.
