@@ -1,59 +1,48 @@
-# 002 - Basic Network Port Scanner & Service Banner Grabber
+# NetEnum - Network Scanner & Directory Enumerator
 
-**Category**: Basic Cybersecurity Projects
-**Difficulty**: ⭐ Basic
-**Duration**: 1-2 weeks
-**Language**: Python (standard library only)
-**Platforms**: Windows and Linux
-
----
-
-## What this is, in one sentence
-
-It is a single Python file that scans TCP ports on one or more hosts, grabs whatever service banner each open port sends back, and shows the results in a live terminal dashboard. Nothing to install beyond Python.
+**Category**: Basic Cybersecurity Projects  
+**Difficulty**: ⭐ Basic  
+**Language**: Python (standard library only)  
+**Platforms**: Mac, Windows, Linux  
+**Root required**: No
 
 ---
 
-## What it does
+## Answer - what this is, in one sentence
 
-- Takes targets: a single IP, a hostname, a CIDR block like `192.168.1.0/24`, or a text file (`@file.txt`).
-- Scans the ports you pick, or a built-in list of common ports if you don't specify any.
-- Attempts a TCP connect to every port on every host.
-- When a port is open, tries to read the service banner (the greeting string services like SSH, FTP, SMTP, and HTTP often send the moment you connect).
-- Prints live results. With `--dashboard`, it draws a live-updating terminal view showing progress, open ports, and banners as they are found.
-- Can export results to JSON or CSV.
-
-No `nmap`, no `masscan`, no admin rights, no raw sockets. Just Python's `socket` module and a thread pool.
+NetEnum is a single Python file that combines **nmap-style network port scanning** and **gobuster-style directory enumeration** in one tool, with a colorful banner, loading screen, and live single-line dashboard — no root/admin required, no third-party packages.
 
 ---
 
-## Why this matters
+## What it does (two features, one tool)
 
-Open ports are doors. Every open port is a service listening for input, and every service is code that can have bugs, default credentials, or missing patches. A port scanner is the first thing an attacker runs against a network, and it is the first thing a defender should run too.
+**Feature 1 — Network Scanning (`net` mode)**  
+TCP connect port scanning against any IP, hostname, or CIDR range. Grabs service banners from open ports. Works like `nmap -sT` without needing root privileges.
 
-If you are administering lab servers or your own machines, this script lets you answer three questions fast:
-
-1. What ports are open?
-2. What service is behind each one (from the banner)?
-3. Is that service supposed to be there, or is it a forgotten, unpatched thing?
-
-That is the core of network reconnaissance, and it is the foundation for patching, firewall tuning, and reducing attack surface.
+**Feature 2 — Directory Enumeration (`dir` mode)**  
+Wordlist-based brute-forcing of hidden directories and files on a web server. Works like `gobuster dir`, testing paths from a wordlist and reporting interesting HTTP status codes (200, 301, 302, 403, etc.).
 
 ---
 
-## How it works
+## Why this exists (the problem it solves)
 
-The script uses a **TCP connect scan**, which completes the standard three-way handshake:
+**Nmap's problems:**
+- Needs root/admin for SYN/stealth scans (raw sockets)
+- Slow for pure port discovery
+- Complex flag set, steep learning curve
+- No built-in directory enumeration
 
-1. The scanner sends a `SYN` to a target port.
-2. If the port is open, the target answers `SYN-ACK`.
-3. The scanner finishes the handshake with an `ACK`. The connection is established.
-4. The scanner reads up to 1024 bytes to see if the service sends a banner.
-5. The socket is closed.
+**RustScan / Masscan problems:**
+- Speed over accuracy — no service detection, no OS fingerprinting
+- Bursty traffic that's easily detected by IDS
+- Port status only, no banners
 
-If the port is closed, the target replies `RST` and `connect_ex` returns a non-zero error code. If a firewall drops the packet, the call times out.
-
-Banner grabbing is passive: the script connects and listens. It does not send service-specific probes, so it is quiet and works the same on Windows and Linux.
+**NetEnum solves these:**
+- Works without root (TCP connect scan) on Mac, Windows, Linux
+- Single tool with both network + directory features
+- Simple, clean design — not over-engineered
+- Standard library only — zero installation
+- Colorful nmap-inspired output with live dashboard
 
 ---
 
@@ -62,12 +51,13 @@ Banner grabbing is passive: the script connects and listens. It does not send se
 ```
 002-Basic-Network-Port-Scanner-Banner-Grabbing/
 ├── README.md               # this file
-├── port_scanner.py         # the scanner (stdlib only)
+├── netenum.py              # the main tool (stdlib only)
+├── port_scanner.py         # original port scanner (kept for reference)
 ├── requirements.txt        # no third-party deps needed
 ├── .gitignore
 ├── LAB_TARGETS.example.txt # example targets file
 └── docs/
-    └── PORT_REFERENCE.md   # common TCP ports and what they usually mean
+    └── PORT_REFERENCE.md   # common TCP ports reference
 ```
 
 ---
@@ -75,174 +65,205 @@ Banner grabbing is passive: the script connects and listens. It does not send se
 ## Requirements
 
 - Python 3.6+ (tested on 3.11)
-- Zero third-party packages. `socket`, `argparse`, `threading`, `ipaddress`, `csv`, `json` are all in the standard library.
+- Zero third-party packages. Everything is in the standard library.
 
 ---
 
-## Run on Windows
+## Installation
 
-Open PowerShell or Command Prompt:
-
-```powershell
-cd "$HOME\Downloads\002-Basic-Network-Port-Scanner-Banner-Grabbing"
-python port_scanner.py 127.0.0.1 --ports 20-100 --timeout 2 --workers 100
+```bash
+git clone https://github.com/Osxninja/network-port-scanner.git
+cd network-port-scanner
 ```
 
-If `python` is not recognized, try `py` or `python3`.
-
-Scan a local lab server with the live dashboard:
-
-```powershell
-python port_scanner.py 192.168.1.50 --ports 22,80,443,3389 --timeout 2 --dashboard
-```
-
-Export open ports to CSV:
-
-```powershell
-python port_scanner.py 10.0.0.0/24 --top --out csv -o scan_results.csv
-```
-
-Read targets from a file:
-
-```powershell
-python port_scanner.py @LAB_TARGETS.example.txt --ports 1-1024 --out json -o results.json
-```
+No `pip install` needed. Run directly with `python` or `python3`.
 
 ---
 
-## Run on Linux
+## Usage
 
-Open a terminal:
-
-```bash
-cd ~/Downloads/002-Basic-Network-Port-Scanner-Banner-Grabbing
-python3 port_scanner.py 127.0.0.1 --ports 20-100 --timeout 2 --workers 100
-```
-
-Scan a lab server with the live dashboard:
+### Network scanning mode (`net`)
 
 ```bash
-python3 port_scanner.py 192.168.1.50 --ports 22,80,443,3389 --timeout 2 --dashboard
+# Basic scan
+python netenum.py net 192.168.1.10
+
+# Specific ports
+python netenum.py net 127.0.0.1 -p 22,80,443,3389
+
+# Port range
+python netenum.py net 10.0.0.1 -p 1-1024 --timeout 2 --workers 200
+
+# All 65535 ports
+python netenum.py net 192.168.1.5 -p-
+
+# Common ports only
+python netenum.py net 192.168.1.0/24 --top
+
+# From a target file (@file)
+python netenum.py net @targets.txt -p 80,443
+
+# With live dashboard
+python netenum.py net 127.0.0.1 --ports 20-100 --dashboard
+
+# Export results
+python netenum.py net 192.168.1.10 --top -oJ results.json
+python netenum.py net 192.168.1.10 --top -oN results.txt
 ```
 
-Export to JSON:
-
-```bash
-python3 port_scanner.py 10.0.0.0/24 --top --out json -o scan_results.json
-```
-
-Skip banner grabbing for speed:
-
-```bash
-python3 port_scanner.py 192.168.1.50 --ports 1-65535 --no-banner --workers 200
-```
-
----
-
-## CLI reference
+**Network flags:**
 
 | Flag | What it does | Default |
 |------|--------------|---------|
 | `targets` | IP, hostname, CIDR, or `@file.txt` | required |
-| `--ports` | `22,80,443` or `1-1024` or `20-25,80` | common ports |
-| `--top` | Scan the built-in common-port list | off |
-| `--timeout` | Socket timeout in seconds | `1.5` |
+| `-p` / `--ports` | `22,80,443` or `1-1024` | common ports |
+| `--top` | Scan common-port list | off |
+| `-p-` / `--all-ports` | Scan all 65535 ports | off |
+| `-sT` | TCP connect scan | on |
+| `--timeout` | Socket timeout (seconds) | `1.5` |
 | `--workers` | Concurrent threads | `100` |
 | `--no-banner` | Skip banner grabbing | off |
-| `-v` / `--verbose` | Print closed ports too | off |
-| `--dashboard` | Show live terminal dashboard | off |
-| `--out` | `json`, `csv`, or `open` (open only) | none |
-| `-o` / `--output` | Output file path | none |
+| `-v` / `--verbose` | Show closed ports too | off |
+| `--dashboard` | Live single-line dashboard | off |
+| `-oN` | Normal output file | none |
+| `-oJ` | JSON output file | none |
+| `-oX` | XML output file (JSON) | none |
 
-Sample output (normal mode):
+---
 
-```
-[*] Targets : 1 host(s)
-[*] Ports   : 81
-[*] Workers : 100
-[*] Timeout : 1.5s
-[*] Total   : 81 connect checks
-[*] Started : 2026-12-06 10:15:00
-------------------------------------------------------------
-[OPEN] 127.0.0.1:22 | SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu1
-[OPEN] 127.0.0.1:80 | Apache/2.4.52 (Ubuntu)
-[OPEN] 127.0.0.1:3306 | 8.0.30
-------------------------------------------------------------
-[*] Scan complete. Open ports found: 3
-```
+### Directory enumeration mode (`dir`)
 
-With `--dashboard`, you get a live terminal view instead:
+```bash
+# Basic directory scan
+python netenum.py dir -u http://example.com -w wordlist.txt
 
-```
-PORT SCANNER - LIVE DASHBOARD
-==================================================
-Progress : [#####----------------------]  15.6%  (13/83)
-Open     : 2
-Elapsed  :  2.10s
---------------------------------------------------
-IP              PORT  BANNER
---------------------------------------------------
-127.0.0.1       22    SSH-2.0-OpenSSH_8.9p1
-127.0.0.1       80    Apache/2.4.52 (Ubuntu)
---------------------------------------------------
-Ctrl+C to stop
+# With file extensions
+python netenum.py dir -u http://example.com -w common.txt -x php,html,txt
+
+# Match specific status codes
+python netenum.py dir -u http://example.com -w dirs.txt -mc 200,301,302,403
+
+# Filter out 404s
+python netenum.py dir -u http://example.com -w dirs.txt -fc 404
+
+# With more threads
+python netenum.py dir -u http://example.com -w wordlist.txt -t 100
+
+# With live dashboard
+python netenum.py dir -u http://example.com -w wordlist.txt --dashboard
+
+# Export results
+python netenum.py dir -u http://example.com -w wordlist.txt -o found.json
 ```
 
-The dashboard updates every few seconds while the scan runs. Press Ctrl+C to stop early.
+**Directory flags:**
+
+| Flag | What it does | Default |
+|------|--------------|---------|
+| `-u` / `--url` | Target URL | required |
+| `-w` / `--wordlist` | Wordlist file | built-in list |
+| `-x` / `--extensions` | `php,html,txt` | none |
+| `-t` / `--threads` | Concurrent threads | `50` |
+| `--timeout` | Request timeout (seconds) | `5.0` |
+| `-mc` / `--match-codes` | Status codes to show | `200,204,301,302,307,401,403` |
+| `-fc` / `--filter-codes` | Status codes to hide | none |
+| `--user-agent` | Custom User-Agent | `NetEnum/1.0` |
+| `-r` / `--recursive` | Recursive enumeration | off |
+| `--depth` | Max recursion depth | `1` |
+| `--dashboard` | Live single-line dashboard | off |
+| `-o` / `--output` | Output file (txt/csv/json) | none |
+
+---
+
+## Sample output
+
+**Banner + loading screen:**
+
+```
+  ██████╗ ███████╗██████╗ ██╗     ███████╗ ...
+  ╚═╝     ╚══════╝╚══════╝╚══════╝╚══════╝ ...
+        NETENUM  |  NETWORK SCANNER & DIRECTORY ENUMERATOR
+        stdlib only  |  Mac · Win · Linux  |  no root required
+
+  [■■■■■■■■■■]  Ready!
+```
+
+**Live dashboard (single line, updates in place):**
+
+```
+⠋ SCANNING  ████████████████░░░░░░░░  45.0%  45/100  12 hits  | 2.1 conn/s  | ETA  2.0s  | 192.168.1.10:445
+```
+
+**Final results table:**
+
+```
+╭──────────────────────────────────────────────────────────────╮
+│                    NETWORK SCAN RESULTS                      │
+╰──────────────────────────────────────────────────────────────╯
+
+Hosts scanned : 1
+Open ports    : 1
+Closed/filtered: 2
+
+ OPEN PORTS
+──────────────────────────────────────────────────────────────
+HOST             PORT   STATE   BANNER
+──────────────────────────────────────────────────────────────
+127.0.0.1        445    open    unknown
+──────────────────────────────────────────────────────────────
+```
 
 ---
 
 ## Common ports quick reference
 
-See `docs/PORT_REFERENCE.md` for the full table. The most important ones to know:
-
 | Port | Service | What it usually means |
 |------|---------|----------------------|
-| 21 | FTP | File transfer; often anonymous or default creds |
-| 22 | SSH | Remote admin; check version, avoid root login |
-| 23 | Telnet | Unencrypted remote admin — should not exist |
-| 25 | SMTP | Mail server; watch for open relay |
+| 21 | FTP | File transfer |
+| 22 | SSH | Remote admin |
+| 23 | Telnet | Unencrypted — should not exist |
+| 25 | SMTP | Mail server |
 | 53 | DNS | Name resolution |
 | 80 | HTTP | Unencrypted web |
-| 110 | POP3 | Mail retrieval |
-| 135/139/445 | Windows RPC/SMB | Windows file/print sharing; ransomware favorite |
 | 443 | HTTPS | Encrypted web |
-| 3389 | RDP | Windows remote desktop — brute-force target |
-| 5432/3306 | Postgres/MySQL | Databases; should not face the internet |
-| 6379 | Redis | In-memory DB; often no auth by default |
-| 27017 | MongoDB | NoSQL DB; frequently exposed without auth |
+| 445 | SMB | Windows file sharing |
+| 3389 | RDP | Windows remote desktop |
+| 3306 | MySQL | Database |
+| 5432 | PostgreSQL | Database |
+| 6379 | Redis | In-memory DB |
+| 27017 | MongoDB | NoSQL DB |
+| 8080 | HTTP alt | Alternate web |
 
 ---
 
-## Limitations (be honest about them)
+## Limitations (be honest)
 
-- **TCP connect only.** No SYN stealth scan, no UDP, no service version detection beyond the banner.
-- **No OS fingerprinting.** It tells you what port is open, not what OS is behind it.
-- **Banners lie.** Administrators can change or disable banners, and some services send nothing until you speak their protocol first.
-- **Firewalls and timeouts.** A dropped packet looks like a closed port unless you wait for the timeout. Slow networks need a higher `--timeout`.
-- **Thread count.** Too many workers on a slow or heavily firewalled network just means lots of timeouts. 100 is a sane default; raise it only if you have the bandwidth.
-- **Localhost behaves differently.** Scanning `127.0.0.1` only shows services bound to loopback, not everything on your LAN.
+- **TCP connect only.** No SYN stealth scan, no UDP, no OS fingerprinting.
+- **No raw sockets.** Cannot do half-open scans without root. This is by design — works everywhere without privileges.
+- **Banners lie.** Admins can change or disable banners.
+- **Directory enumeration** depends entirely on wordlist quality.
+- **Recursive mode** is basic — discovered dirs are combined with word prefixes, not true crawling.
 
 ---
 
 ## Legal and ethical notice
 
-Educational use only.
+**Educational use only.**
 
 Run this against systems you own, or against a lab network you have explicit written permission to test. Scanning hosts you do not own or are not authorized to test is illegal in most countries and violates acceptable-use policies at schools and workplaces.
 
-This tool is for learning transport-layer concepts and building defensive habits — not for attacking anyone.
+This tool is for learning network reconnaissance and building defensive habits — not for attacking anyone.
 
 ---
 
 ## References
 
-- Kurose & Ross, *Computer Networking: A Top-Down Approach*, Chapter 3 (Transport Layer & TCP Sockets) — the three-way handshake and TCP sockets this script is built on.
-- "Efficient Port Scanning Techniques and Network Reconnaissance" (ACM SIGCOMM, 2015) — scanning trade-offs between speed, reliability, and detection.
-- IANA Service Name and Transport Protocol Port Number Registry — the source for the common-port list.
+- Nmap Network Scanning (nmap.org) — TCP connect/SYN scan techniques
+- Gobuster directory brute-forcing (gobuster.org) — wordlist-based enumeration
+- IANA Service Name and Transport Protocol Port Number Registry — common ports
 
 ---
 
 ## Bottom line
 
-This script works on Windows and Linux, needs nothing but Python, and gives you a real, working port scanner with banner grabbing and a live dashboard in under 200 lines. Use it on your own lab machines, learn what open ports look like, and close the ones that should not be there. That is the whole point of the project.
+One tool, two features, one simple design. NetEnum gives you nmap-style network scanning and gobuster-style directory enumeration in a single Python file that runs on Mac, Windows, and Linux without root and without installing anything. Use it on your own lab machines, learn what's exposed, and close what shouldn't be there.
