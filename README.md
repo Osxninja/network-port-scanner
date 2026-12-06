@@ -81,7 +81,37 @@ git clone https://github.com/Osxninja/network-port-scanner.git
 cd network-port-scanner
 ```
 
-No `pip install` needed. Run directly with `python` or `python3`.
+No `pip install` needed — standard library only.
+
+### Run without typing `python` every time
+
+**Mac / Linux:**
+
+```bash
+chmod +x nethawk
+./nethawk net 192.168.1.10 --ports 20-100 --dashboard
+```
+
+To run it from anywhere, add the folder to your `PATH`:
+
+```bash
+export PATH="$PATH:/path/to/002-Basic-Network-Port-Scanner-Banner-Grabbing"
+nethawk net 192.168.1.10 --ports 20-100
+```
+
+**Windows:**
+
+```cmd
+nethawk.bat net 192.168.1.10 --ports 20-100 --dashboard
+```
+
+Or add the folder to your system `PATH` and run:
+
+```cmd
+nethawk net 192.168.1.10 --ports 20-100 --dashboard
+```
+
+You can still use `python nethawk.py ...` or `python3 nethawk.py ...` if you prefer.
 
 ---
 
