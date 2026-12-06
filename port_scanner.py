@@ -2,7 +2,7 @@
 """
 Basic Network Port Scanner & Service Banner Grabber
 ---------------------------------------------------
-Cross-platform TCP port scanner with a live terminal dashboard.
+Cross-platform TCP port scanner with a colorful, live nmap-style dashboard.
 Standard library only. Runs on Windows and Linux.
 
 Educational use only. Scan systems you own or have written permission to test.
@@ -11,6 +11,7 @@ Unauthorized scanning is illegal in most places.
 
 import argparse
 import csv
+import ctypes
 import ipaddress
 import json
 import socket
@@ -22,6 +23,43 @@ from datetime import datetime
 from typing import List, Dict, Optional
 
 
+# ---------------------------------------------------------------------------
+# ANSI color palette
+# ---------------------------------------------------------------------------
+C_RESET   = "\033[0m"
+C_BOLD    = "\033[1m"
+C_DIM     = "\033[2m"
+C_RED     = "\033[91m"
+C_GREEN   = "\033[92m"
+C_YELLOW  = "\033[93m"
+C_BLUE    = "\033[94m"
+C_MAGENTA = "\033[95m"
+C_CYAN    = "\033[96m"
+C_WHITE   = "\033[97m"
+
+CLEAR_SCREEN = "\033[2J\033[H"
+CLEAR_LINE   = "\033[K"
+HIDE_CURSOR  = "\033[?25l"
+SHOW_CURSOR  = "\033[?25h"
+
+SPINNER = ["|", "/", "-", "\\"]
+
+
+def enable_windows_ansi():
+    """Enable VT processing on Windows so ANSI colors work in cmd/powershell."""
+    if sys.platform != "win32":
+        return
+    try:
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.GetStdHandle(-11)  # STD_OUTPUT_HANDLE
+        mode = ctypes.c_uint32()
+        kernel32.GetConsoleMode(handle, ctypes.byref(mode))
+        mode.value |= 0x0004  # ENABLE_VIRTUAL_TERMINAL_PROCESSING
+        kernel32.SetConsoleMode(handle, mode)
+    except Exception:
+        pass
+
+
 COMMON_PORTS = [
     20, 21, 22, 23, 25, 53, 69, 80, 110, 111, 123, 135, 139, 143, 161, 162,
     389, 443, 445, 465, 587, 636, 993, 995, 1433, 1521, 3306, 3389, 5432,
@@ -31,84 +69,113 @@ COMMON_PORTS = [
 PRINT_LOCK = threading.Lock()
 RESULT_LOCK = threading.Lock()
 
-# ANSI codes for the live dashboard (work on modern Windows Terminal and Linux)
-CLEAR = "\033[2J\033[H"
-HIDE_CURSOR = "\033[?25l"
-SHOW_CURSOR = "\033[?25h"
 
-
-class LiveDashboard:
-    """Live-updating terminal dashboard drawn with ANSI escape codes."""
+class ScanState:
+    """Thread-safe shared state for the live dashboard."""
 
     def __init__(self, total: int):
         self.total = total
         self.done = 0
         self.open_ports: List[Dict] = []
         self.lock = threading.Lock()
-        self._stop_event = threading.Event()
-        self._thread = threading.Thread(target=self._run, daemon=True)
+        self.stop_event = threading.Event()
         self.start_time = time.time()
+        self.current_ip = ""
+        self.current_port = 0
 
-    def start(self):
-        self._thread.start()
-
-    def update(self, delta: int = 1, entry: Optional[Dict] = None):
+    def update(self, delta: int = 1, entry: Optional[Dict] = None,
+               ip: str = "", port: int = 0):
         with self.lock:
             self.done += delta
+            self.current_ip = ip
+            self.current_port = port
             if entry is not None:
                 self.open_ports.append(entry)
 
+    def snapshot(self):
+        with self.lock:
+            return {
+                "done": self.done,
+                "total": self.total,
+                "open": list(self.open_ports),
+                "elapsed": time.time() - self.start_time,
+                "ip": self.current_ip,
+                "port": self.current_port,
+            }
+
+
+class LiveDashboard:
+    """Colorful, single-screen live dashboard drawn with ANSI codes."""
+
+    def __init__(self, state: ScanState):
+        self.state = state
+        self._thread = threading.Thread(target=self._run, daemon=True)
+
+    def start(self):
+        sys.stdout.write(HIDE_CURSOR)
+        sys.stdout.flush()
+        self._thread.start()
+
     def stop(self):
-        self._stop_event.set()
+        self.state.stop_event.set()
         self._thread.join(timeout=2)
         sys.stdout.write(SHOW_CURSOR)
         sys.stdout.write("\n")
         sys.stdout.flush()
 
     def _run(self):
-        sys.stdout.write(HIDE_CURSOR)
-        sys.stdout.flush()
         try:
-            while not self._stop_event.is_set() or self.done < self.total:
+            while not self.state.stop_event.is_set() or self.state.done < self.state.total:
                 self._draw()
-                time.sleep(0.4)
+                time.sleep(0.25)
             self._draw(final=True)
         finally:
             sys.stdout.write(SHOW_CURSOR)
             sys.stdout.flush()
 
     def _draw(self, final: bool = False):
-        with self.lock:
-            done = self.done
-            total = self.total
-            opens = list(self.open_ports)
+        s = self.state.snapshot()
+        done = s["done"]
+        total = s["total"]
+        opens = s["open"]
+        elapsed = s["elapsed"]
 
-        elapsed = time.time() - self.start_time
         pct = (done / total * 100) if total else 0
-        bar_width = 34
+        bar_width = 36
         filled = int(bar_width * done // total) if total else 0
-        bar = "#" * filled + "-" * (bar_width - filled)
+        bar = C_GREEN + "#" * filled + C_YELLOW + "-" * (bar_width - filled) + C_RESET
 
-        lines = [
-            "PORT SCANNER - LIVE DASHBOARD",
-            "=" * 50,
-            f"Progress : [{bar}] {pct:5.1f}%  ({done}/{total})",
-            f"Open     : {len(opens)}",
-            f"Elapsed  : {elapsed:6.1f}s",
-            "-" * 50,
-        ]
+        spinner = SPINNER[int(elapsed * 4) % len(SPINNER)]
+
+        lines = []
+        lines.append(C_CYAN + C_BOLD + "╔" + "═" * 58 + "╗" + C_RESET)
+        lines.append(C_CYAN + C_BOLD + "║" + " BASIC PORT SCANNER ".center(56) + "║" + C_RESET)
+        lines.append(C_CYAN + C_BOLD + "║" + "  LIVE DASHBOARD  |  stdlib only  |  Windows + Linux  ".center(56) + "║" + C_RESET)
+        lines.append(C_CYAN + C_BOLD + "╚" + "═" * 58 + "╝" + C_RESET)
+        lines.append("")
+        lines.append(f"{C_WHITE}{C_BOLD}Progress:{C_RESET}  [{bar}] {pct:5.1f}%  ({done}/{total})  {spinner}")
+        lines.append(f"{C_WHITE}{C_BOLD}Open    :{C_RESET}  {C_GREEN}{len(opens)}{C_RESET}")
+        lines.append(f"{C_WHITE}{C_BOLD}Elapsed :{C_RESET}  {elapsed:6.1f}s")
+        lines.append(f"{C_WHITE}{C_BOLD}Now     :{C_RESET}  {s['ip']}:{s['port']}")
+        lines.append("")
+        lines.append(C_MAGENTA + C_BOLD + " OPEN PORTS FOUND " + C_RESET)
+        lines.append(C_DIM + "-" * 58 + C_RESET)
         if opens:
-            lines.append(f"{'IP':<16} {'PORT':<6} BANNER")
-            lines.append("-" * 50)
-            for o in opens[-18:]:
-                banner = o["banner"][:42] if o["banner"] else ""
-                lines.append(f"{o['ip']:<16} {o['port']:<6} {banner}")
+            lines.append(f"{C_CYAN}{'IP':<16} {'PORT':<6} STATE    BANNER{C_RESET}")
+            lines.append(C_DIM + "-" * 58 + C_RESET)
+            for o in opens[-20:]:
+                banner = o["banner"][:38] if o["banner"] else "-"
+                lines.append(
+                    f"{C_GREEN}{o['ip']:<16}{C_RESET} "
+                    f"{C_GREEN}{o['port']:<6}{C_RESET} "
+                    f"{C_GREEN}open{C_RESET}    {banner}"
+                )
         else:
-            lines.append("Scanning... (no open ports yet)")
-        lines.append("-" * 50)
-        lines.append("Scan complete." if final else "Ctrl+C to stop")
+            lines.append(f" {C_YELLOW}Scanning... no open ports yet{C_RESET}")
+        lines.append(C_DIM + "-" * 58 + C_RESET)
+        lines.append(f" {C_DIM}Ctrl+C to stop  |  {'scan complete.' if final else 'scanning...'}{C_RESET}")
 
-        sys.stdout.write(CLEAR + "\n".join(lines))
+        sys.stdout.write(CLEAR_SCREEN + "\n".join(lines))
         sys.stdout.flush()
 
 
@@ -153,7 +220,7 @@ def expand_targets(targets: List[str]) -> List[str]:
                 ip = socket.gethostbyname(t)
                 ips.append(ip)
             except socket.gaierror as e:
-                print(f"[!] Could not resolve '{t}': {e}", file=sys.stderr)
+                print(f"{C_RED}[!] Could not resolve '{t}': {e}{C_RESET}", file=sys.stderr)
     seen = set()
     out = []
     for ip in ips:
@@ -199,6 +266,42 @@ def scan_port(ip: str, port: int, timeout: float, grab: bool) -> Dict:
     return result
 
 
+def print_final_table(findings: List[Dict]):
+    """Print a colorful, nmap-style final results table."""
+    opens = [f for f in findings if f["state"] == "open"]
+    total = len(findings)
+
+    print()
+    print(C_CYAN + C_BOLD + "╔" + "═" * 62 + "╗" + C_RESET)
+    print(C_CYAN + C_BOLD + "║" + " SCAN RESULTS ".center(60) + "║" + C_RESET)
+    print(C_CYAN + C_BOLD + "╚" + "═" * 62 + "╝" + C_RESET)
+    print()
+    print(f"{C_WHITE}{C_BOLD}Hosts scanned :{C_RESET} {len(set(f['ip'] for f in findings))}")
+    print(f"{C_WHITE}{C_BOLD}Ports scanned :{C_RESET} {len(set(f['port'] for f in findings))}")
+    print(f"{C_WHITE}{C_BOLD}Open ports    :{C_RESET} {C_GREEN}{len(opens)}{C_RESET}")
+    print(f"{C_WHITE}{C_BOLD}Closed/filtered:{C_RESET} {C_RED}{total - len(opens)}{C_RESET}")
+    print()
+
+    if opens:
+        print(C_MAGENTA + C_BOLD + " OPEN PORT TABLE " + C_RESET)
+        print(C_DIM + "-" * 62 + C_RESET)
+        print(f"{C_CYAN}{'HOST':<16} {'PORT':<6} {'STATE':<8} SERVICE / BANNER{C_RESET}")
+        print(C_DIM + "-" * 62 + C_RESET)
+        for o in opens:
+            banner = o["banner"][:36] if o["banner"] else "unknown"
+            print(
+                f"{C_GREEN}{o['ip']:<16}{C_RESET} "
+                f"{C_GREEN}{o['port']:<6}{C_RESET} "
+                f"{C_GREEN}open{C_RESET:<8} {banner}"
+            )
+        print(C_DIM + "-" * 62 + C_RESET)
+    else:
+        print(f" {C_YELLOW}No open ports found.{C_RESET}")
+    print()
+    print(C_DIM + "Scan finished. " + C_RESET + C_WHITE + "Only scan systems you own or are authorized to test." + C_RESET)
+    print()
+
+
 def run_scan(targets: List[str], ports: List[int], timeout: float,
              workers: int, grab: bool, verbose: bool,
              use_dashboard: bool = False) -> List[Dict]:
@@ -206,9 +309,10 @@ def run_scan(targets: List[str], ports: List[int], timeout: float,
     total = len(ips) * len(ports)
     findings: List[Dict] = []
 
+    state = ScanState(total)
     dashboard = None
     if use_dashboard:
-        dashboard = LiveDashboard(total)
+        dashboard = LiveDashboard(state)
         dashboard.start()
 
     def worker(ip: str, port: int):
@@ -218,29 +322,27 @@ def run_scan(targets: List[str], ports: List[int], timeout: float,
 
         if res["state"] == "open":
             entry = {"ip": ip, "port": port, "banner": res["banner"]}
-            if dashboard is not None:
-                dashboard.update(1, entry)
-            else:
+            state.update(1, entry, ip, port)
+            if dashboard is None:
                 with PRINT_LOCK:
                     tag = res["banner"] if res["banner"] else ""
-                    print(f"[{res['state'].upper()}] {ip}:{port} {tag}".strip())
+                    print(f"{C_GREEN}[OPEN]{C_RESET} {ip}:{port} {tag}".strip())
         else:
-            if dashboard is not None:
-                dashboard.update(1, None)
-            elif verbose:
+            state.update(1, None, ip, port)
+            if dashboard is None and verbose:
                 with PRINT_LOCK:
-                    print(f"[closed] {ip}:{port}")
+                    print(f"{C_RED}[closed]{C_RESET} {ip}:{port}")
 
     tasks = [(ip, p) for ip in ips for p in ports]
-    print(f"[*] Targets : {len(ips)} host(s)")
-    print(f"[*] Ports   : {len(ports)}")
-    print(f"[*] Workers : {workers}")
-    print(f"[*] Timeout : {timeout}s")
-    print(f"[*] Total   : {total} connect checks")
-    print(f"[*] Started : {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+    print(f"{C_CYAN}[*] Targets :{C_RESET} {len(ips)} host(s)")
+    print(f"{C_CYAN}[*] Ports   :{C_RESET} {len(ports)}")
+    print(f"{C_CYAN}[*] Workers :{C_RESET} {workers}")
+    print(f"{C_CYAN}[*] Timeout :{C_RESET} {timeout}s")
+    print(f"{C_CYAN}[*] Total   :{C_RESET} {total} connect checks")
+    print(f"{C_CYAN}[*] Started :{C_RESET} {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
     if use_dashboard:
-        print("[*] Dashboard mode: live terminal view enabled")
-    print("-" * 60)
+        print(f"{C_CYAN}[*] Dashboard:{C_RESET} live terminal view enabled")
+    print(C_DIM + "-" * 58 + C_RESET)
 
     try:
         with ThreadPoolExecutor(max_workers=workers) as ex:
@@ -248,7 +350,7 @@ def run_scan(targets: List[str], ports: List[int], timeout: float,
             for _ in as_completed(futures):
                 pass
     except KeyboardInterrupt:
-        print("\n[!] Scan interrupted by user.")
+        print(f"\n{C_RED}[!] Scan interrupted by user.{C_RESET}")
         if dashboard is not None:
             dashboard.stop()
         sys.exit(130)
@@ -256,9 +358,9 @@ def run_scan(targets: List[str], ports: List[int], timeout: float,
     if dashboard is not None:
         dashboard.stop()
 
-    print("-" * 60)
+    print(C_DIM + "-" * 58 + C_RESET)
     open_count = sum(1 for f in findings if f["state"] == "open")
-    print(f"[*] Scan complete. Open ports found: {open_count}")
+    print(f"{C_GREEN}[*] Scan complete. Open ports found: {open_count}{C_RESET}")
     return findings
 
 
@@ -276,12 +378,12 @@ def export_results(findings: List[Dict], fmt: Optional[str], path: Optional[str]
             )
             writer.writeheader()
             writer.writerows(data)
-    print(f"[*] Results written to {path}")
+    print(f"{C_GREEN}[*] Results written to {path}{C_RESET}")
 
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        description="Basic TCP port scanner with banner grabbing and a live dashboard (Windows + Linux).",
+        description="Basic TCP port scanner with banner grabbing and a colorful live dashboard (Windows + Linux).",
         epilog=(
             "Examples:\n"
             "  python port_scanner.py 127.0.0.1\n"
@@ -307,7 +409,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-v", "--verbose", action="store_true",
                    help="Show closed ports too (noisy)")
     p.add_argument("--dashboard", action="store_true",
-                   help="Show a live terminal dashboard while scanning")
+                   help="Show a colorful live terminal dashboard while scanning")
     p.add_argument("--out", choices=["json", "csv", "open"], default=None,
                    help="Export format: json, csv, or open (open ports only)")
     p.add_argument("-o", "--output", default=None, help="Output file path")
@@ -325,39 +427,53 @@ def collect_targets(raw_targets: List[str]) -> List[str]:
                         if line.strip() and not line.startswith("#")
                     )
             except OSError as e:
-                print(f"[!] Could not read target file {t[1:]}: {e}", file=sys.stderr)
+                print(f"{C_RED}[!] Could not read target file {t[1:]}: {e}{C_RESET}", file=sys.stderr)
                 return []
         else:
             targets.append(t)
     return targets
 
 
+def _force_utf8_output():
+    """Force stdout/stderr to UTF-8 so colors and box-drawing render on Windows."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
+
 def main(argv=None) -> int:
+    enable_windows_ansi()
+    _force_utf8_output()
     parser = build_parser()
     args = parser.parse_args(argv)
 
     targets = collect_targets(args.targets)
     if not targets:
-        print("[!] No valid targets provided.", file=sys.stderr)
+        print(f"{C_RED}[!] No valid targets provided.{C_RESET}", file=sys.stderr)
         return 1
 
     try:
         ports = parse_ports(args.ports, args.top)
     except ValueError as e:
-        print(f"[!] Invalid port specification: {e}", file=sys.stderr)
+        print(f"{C_RED}[!] Invalid port specification: {e}{C_RESET}", file=sys.stderr)
         return 1
 
-    print("=" * 60)
-    print(" BASIC NETWORK PORT SCANNER & BANNER GRABBER")
-    print(" Cross-platform (Windows / Linux)  |  stdlib only")
-    print("=" * 60)
-    print("[!] Educational use only - scan systems you own or are authorized to test.\n")
+    print(C_CYAN + C_BOLD + "=" * 58 + C_RESET)
+    print(C_CYAN + C_BOLD + " BASIC NETWORK PORT SCANNER & BANNER GRABBER".center(58) + C_RESET)
+    print(C_CYAN + C_BOLD + " Cross-platform (Windows / Linux)  |  stdlib only".center(58) + C_RESET)
+    print(C_CYAN + C_BOLD + "=" * 58 + C_RESET)
+    print(f"{C_YELLOW}[!] Educational use only - scan systems you own or are authorized to test.{C_RESET}\n")
 
     findings = run_scan(
         targets, ports, args.timeout, args.workers,
         grab=not args.no_banner, verbose=args.verbose,
         use_dashboard=args.dashboard,
     )
+
+    # Always print the final color table regardless of dashboard mode.
+    print_final_table(findings)
     export_results(findings, args.out, args.output)
     return 0
 
