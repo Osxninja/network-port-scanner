@@ -664,8 +664,16 @@ def export_results(findings: List[Dict], fmt: Optional[str], path: Optional[str]
 # ===========================================================================
 # CLI (Nmap + Gobuster flags)
 # ===========================================================================
+class NetHawkParser(argparse.ArgumentParser):
+    """ArgumentParser that shows the NetHawk banner with --help."""
+
+    def format_help(self):
+        help_text = super().format_help()
+        return BANNER + "\n" + help_text
+
+
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(
+    p = NetHawkParser(
         prog="nethawk",
         description=(
             "NetHawk - Network Scanner & Directory Enumerator\n"
